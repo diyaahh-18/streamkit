@@ -113,6 +113,10 @@
     obsBusy: false,
     alertBusy: false,
     alertFilter: "all",
+    alertSnapshotPending: false,
+    alertSnapshotError: false,
+    alertSnapshotRequest: 0,
+    alertMarkup: null,
     pendingKinds: new Set(),
     bitrateHistory: [],
     lastSampleKey: "",
@@ -313,6 +317,7 @@
     }
     const prevStatus = app.state && app.state.stream ? app.state.stream.status : null;
     app.state = next;
+    app.alertSnapshotError = false;
     const stream = next.stream || {};
     if (prevStatus && (prevStatus === "live" || prevStatus === "degraded") && stream.status === "offline") {
       app.interruptions.unshift({
@@ -330,15 +335,25 @@
   }
 
   async function loadSnapshot(options = {}) {
+    const request = ++app.alertSnapshotRequest;
+    app.alertSnapshotPending = true;
+    if (app.page === "alerts") renderAlertsContent();
     try {
       const data = await apiAction("/api/state");
+      if (request === app.alertSnapshotRequest) app.alertSnapshotError = false;
       const applied = applyState(data, "snapshot");
       if (!applied && !options.quiet) toast("Snapshot already up to date.", "info", 1600);
       return true;
     } catch (err) {
       if (err.status === 401) return false;
+      if (request === app.alertSnapshotRequest) app.alertSnapshotError = true;
       if (!options.quiet) toast(err.message || "Could not load state.", "danger", 4000);
       return false;
+    } finally {
+      if (request === app.alertSnapshotRequest) {
+        app.alertSnapshotPending = false;
+        if (app.page === "alerts") renderAlertsContent();
+      }
     }
   }
 
@@ -348,6 +363,7 @@
     sync.state = next;
     if (next === "online") sync.onlineSince = Date.now();
     updateChrome();
+    if (app.page === "alerts") renderAlertsContent();
   }
 
   function parseSseBlock(raw) {
@@ -461,10 +477,17 @@
   }
 
   async function refreshNow(button) {
-    if (button) { button.disabled = true; button.classList.add("is-pending"); }
+    // Keep the Alerts retry control focusable while its request is in progress.
+    if (button) {
+      if (button.id !== "alerts-refresh") button.disabled = true;
+      button.classList.add("is-pending");
+    }
     const wasOffline = sync.state !== "online";
     const ok = await loadSnapshot({ quiet: true });
-    if (button && button.isConnected) { button.disabled = false; button.classList.remove("is-pending"); }
+    if (button && button.isConnected) {
+      if (button.id !== "alerts-refresh") button.disabled = false;
+      button.classList.remove("is-pending");
+    }
     if (sync.state === "auth") return;
     if (ok) {
       toast("Snapshot refreshed.", "success", 1500);
@@ -1435,29 +1458,84 @@
   }
 
   /* ---------- Alerts ---------- */
+  // The four illustration copies in web/ match the original design kit in
+  // assets/empty-states. They are served and packaged with the dashboard.
+  const alertStatePanel = (kind, title, text) =>
+    `<div class="alerts-state" data-alert-state="${kind}"><img src="/alert-state-${kind}.svg" alt="" width="160" height="120"><h3>${esc(title)}</h3><p>${esc(text)}</p></div>`;
+
   function renderAlertsContent() {
-    const state = app.state;
     const root = $("#alerts-content");
-    if (!state || !root) return;
-    const alerts = state.alerts || { items: [], unread_count: 0, error: null };
-    const items = alerts.items || [];
-    const unread = Number(alerts.unread_count || 0);
-    const ackAll = $("#alerts-ack-all");
-    if (ackAll) ackAll.disabled = unread <= 0 || app.alertBusy;
+    if (!root) return;
+    const alerts = app.state && app.state.alerts;
+    const items = alerts && Array.isArray(alerts.items) ? alerts.items : [];
+    const unread = alerts ? Number(alerts.unread_count || 0) : 0;
     const shown = app.alertFilter === "unread" ? items.filter((item) => !item.acknowledged) : items;
-    const filters = `<div class="row"><button class="btn btn-sm ${app.alertFilter === "all" ? "btn-primary" : "btn-secondary"}" type="button" data-alert-filter="all">All alerts (${items.length})</button><button class="btn btn-sm ${app.alertFilter === "unread" ? "btn-primary" : "btn-secondary"}" type="button" data-alert-filter="unread">Unread (${unread})</button><span class="meta-chip">${icon("alerts")}${unread} unread</span></div>`;
-    const list = shown.length
-      ? `<div class="stack-sm">${shown.map((item) => {
+    const auth = app.authRequired || sync.state === "auth";
+    const disconnected = sync.state === "offline" || sync.state === "stale" || sync.state === "reconnecting";
+    const failed = Boolean(app.alertSnapshotError || (alerts && alerts.error) || disconnected);
+    const loading = !auth && (app.alertSnapshotPending || (!failed && !alerts));
+    const ackAll = $("#alerts-ack-all");
+    if (ackAll) ackAll.disabled = !alerts || unread <= 0 || app.alertBusy || auth || failed;
+    const count = alerts ? `${unread} unread` : "Waiting for alerts";
+    setText("alerts-all-label", alerts ? `All alerts (${items.length})` : "All alerts");
+    setText("alerts-unread-label", alerts ? `Unread (${unread})` : "Unread");
+    setText("alerts-unread-count", count);
+    $$("[data-alert-filter]", $("#alerts-filters")).forEach((button) => {
+      const active = button.dataset.alertFilter === app.alertFilter;
+      button.classList.toggle("btn-primary", active);
+      button.classList.toggle("btn-secondary", !active);
+      button.setAttribute("aria-pressed", String(active));
+    });
+    const refresh = $("#alerts-refresh");
+    if (refresh) {
+      const label = app.alertSnapshotPending ? "Refreshing alerts…" : failed ? "Try again" : "Refresh alerts";
+      if (refresh.textContent !== label) refresh.textContent = label;
+      refresh.setAttribute("aria-disabled", String(auth || app.alertSnapshotPending));
+    }
+    let panel = "";
+    let announcement = "";
+    const list = shown.length ? `<div class="stack-sm">${shown.map((item) => {
           const tone = severityTone(item.severity);
           const time = typeof item.timestamp === "number" ? `${fmtDateTime(item.timestamp)} (${fmtRelative(item.timestamp)})` : "—";
-          return `<article class="card"><div class="card-body"><div class="row-between"><div class="row">${badge(String(item.severity || "info").toUpperCase(), tone)}${item.acknowledged ? badge("Acknowledged", "neutral") : badge("Unread", "warning")}<span class="meta-chip">${icon("clock")}${esc(time)}</span></div><button class="btn btn-sm btn-secondary" type="button" data-alert-ack="${esc(item.id)}"${item.acknowledged || app.alertBusy ? " disabled" : ""}>${item.acknowledged ? "Acknowledged" : "Acknowledge"}</button></div><div><strong>${esc(item.message || labelize(item.type))}</strong><div class="note-line">${esc(labelize(item.type))} · id ${esc(item.id)}</div></div></div></article>`;
-        }).join("")}</div>`
-      : emptyState("alerts", app.alertFilter === "unread" && items.length ? "No unread alerts" : "No alerts", app.alertFilter === "unread" && items.length ? "Every alert has been acknowledged." : "Operational alerts from StreamKit will appear here when reported by the local alert store.");
-    root.innerHTML = `
-      ${alerts.error ? stateBox("danger", "alert", "Alert store error", alerts.error) : ""}
-      ${filters}
-      ${list}
-      <p class="note-line">Acknowledgement is confirmed by the local server (action <span class="mono">alerts:write</span>) and syncs to all connected clients.</p>`;
+          return `<article class="card"><div class="card-body"><div class="row-between"><div class="row">${badge(String(item.severity || "info").toUpperCase(), tone)}${item.acknowledged ? badge("Acknowledged", "neutral") : badge("Unread", "warning")}<span class="meta-chip">${icon("clock")}${esc(time)}</span></div><button class="btn btn-sm btn-secondary" type="button" data-alert-ack="${esc(item.id)}"${item.acknowledged || app.alertBusy || failed || auth ? " disabled" : ""}>${item.acknowledged ? "Acknowledged" : "Acknowledge"}</button></div><div><strong>${esc(item.message || labelize(item.type))}</strong><div class="note-line">${esc(labelize(item.type))} · id ${esc(item.id)}</div></div></div></article>`;
+        }).join("")}</div>` : "";
+    if (auth) {
+      panel = alertStatePanel("recoverable-error", "Alerts unavailable", "Enter the dashboard token using the connection banner.");
+      announcement = "Alerts unavailable. Authentication is required.";
+    } else if (loading && !list) {
+      panel = alertStatePanel("loading", "Loading alerts", "Getting alerts from your local server.");
+      announcement = "Loading alerts.";
+    } else if (failed) {
+      const detail = alerts && alerts.error ? "The local alert store could not be read." : "The local server could not be reached.";
+      panel = alertStatePanel("recoverable-error", "Could not load alerts", `${detail} Choose Try again to refresh.${list ? " Showing the last confirmed alerts." : ""}`);
+      announcement = list ? "Could not refresh alerts. Showing the last confirmed alerts." : "Could not load alerts. Try again.";
+    } else if (!list) {
+      if (items.length && app.alertFilter === "unread") {
+        panel = alertStatePanel("no-results", "No unread alerts", "Every alert has been acknowledged. Select All alerts to view them.");
+        announcement = "No unread alerts. Every alert has been acknowledged.";
+      } else {
+        panel = alertStatePanel("first-use", "No alerts yet", "Operational alerts from StreamKit will appear here when reported by the local alert store.");
+        announcement = "No alerts yet.";
+      }
+    } else {
+      announcement = loading ? "Refreshing alerts. Showing the last confirmed alerts." : `${shown.length} ${app.alertFilter === "unread" ? "unread " : ""}${shown.length === 1 ? "alert" : "alerts"} shown.`;
+    }
+    root.setAttribute("aria-busy", String(loading));
+    // Avoid replacing unchanged markup or focus on the stable filter controls.
+    const markup = panel + list;
+    if (app.alertMarkup !== markup) {
+      const focused = document.activeElement;
+      const focusedAlert = focused && root.contains(focused) ? focused.dataset.alertAck : undefined;
+      root.innerHTML = markup;
+      app.alertMarkup = markup;
+      if (focusedAlert !== undefined) {
+        const button = $$("[data-alert-ack]", root).find((item) => item.dataset.alertAck === focusedAlert && !item.disabled);
+        if (button) button.focus({ preventScroll: true });
+      }
+    }
+    // Keep the live region persistent and silent unless the result changed.
+    const status = $("#alerts-announcement");
+    if (status && status.textContent !== announcement) status.textContent = announcement;
   }
 
   /* ---------- Unavailable library pages ---------- */
@@ -1649,7 +1727,7 @@ function renderSettingsContent() {
 
   /* ---------- Active page rendering and navigation ---------- */
   function renderActivePage() {
-    if (!app.state) return;
+    if (!app.state && app.page !== "alerts") return;
     switch (app.page) {
       case "overview": renderOverview(); break;
       case "live": renderLiveContent(); break;
@@ -1671,7 +1749,7 @@ function renderSettingsContent() {
 
   function renderAll() {
     updateChrome();
-    if (app.state) renderActivePage();
+    if (app.state || app.page === "alerts") renderActivePage();
     syncCommandButtons();
     if (!$("#mobile-sheet").hidden) renderMobileSheet();
     window.requestAnimationFrame(() => drawAllCharts());
@@ -2478,7 +2556,10 @@ function renderSettingsContent() {
     if (autoBtn) { toggleAutomation(); return; }
 
     const refreshBtn = target.closest("[data-refresh-state]");
-    if (refreshBtn) { refreshNow(refreshBtn); return; }
+    if (refreshBtn) {
+      if (refreshBtn.getAttribute("aria-disabled") !== "true") refreshNow(refreshBtn);
+      return;
+    }
 
     const obsBtn = target.closest("[data-obs-test]");
     if (obsBtn) { runObsTest(obsBtn); return; }

@@ -268,7 +268,15 @@
 
       <section class="page" id="page-alerts" hidden>
         <div class="page-head"><div><span class="kicker">Monitor</span><h2>Alerts</h2><p class="page-sub">Operational alerts stored by this local StreamKit server. Acknowledging syncs to every client.</p></div><div class="page-actions"><button class="btn btn-secondary" id="alerts-ack-all" type="button">Acknowledge all</button></div></div>
-        <div id="alerts-content"></div>
+        <div class="row alerts-filters" id="alerts-filters">
+          <button class="btn btn-sm btn-primary" type="button" data-alert-filter="all" aria-pressed="true"><span id="alerts-all-label">All alerts</span></button>
+          <button class="btn btn-sm btn-secondary" type="button" data-alert-filter="unread" aria-pressed="false"><span id="alerts-unread-label">Unread</span></button>
+          <span class="meta-chip"><svg class="icon" aria-hidden="true"><use href="#i-alerts"/></svg><span id="alerts-unread-count">Waiting for alerts</span></span>
+          <button class="btn btn-sm btn-secondary" type="button" id="alerts-refresh" data-refresh-state>Refresh alerts</button>
+        </div>
+        <p class="sr-only" id="alerts-announcement" role="status" aria-live="polite" aria-atomic="true"></p>
+        <div id="alerts-content" aria-busy="true"></div>
+        <p class="note-line">Acknowledgement is confirmed by the local server (action <span class="mono">alerts:write</span>) and syncs to all connected clients.</p>
       </section>
 
       <section class="page" id="page-recordings" hidden>

@@ -338,6 +338,19 @@ svg.icon use { pointer-events: none; }
 .empty-state .icon { width: 22px; height: 22px; color: var(--muted-dim); }
 .empty-state strong { font-size: 13px; font-weight: 600; color: var(--text-soft); }
 .empty-state span { font-size: 12px; max-width: 460px; line-height: 1.5; }
+
+/* Alerts uses the empty-state kit without changing shared empty states. */
+.alerts-filters { flex-wrap: wrap; margin-bottom: 12px; }
+#alerts-refresh[aria-disabled="true"] { cursor: not-allowed; opacity: 0.7; }
+#alerts-content { display: grid; gap: 12px; min-width: 0; }
+.alerts-state { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 24px 16px; text-align: center; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); min-width: 0; }
+.alerts-state img { width: min(160px, 100%); height: auto; }
+.alerts-state h3 { font-size: 16px; font-weight: 650; color: var(--text); }
+.alerts-state p { max-width: 52ch; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
+@media (forced-colors: active) {
+  .alerts-state { background: Canvas; color: CanvasText; border-color: CanvasText; }
+  .alerts-state h3, .alerts-state p { color: CanvasText; }
+}
 .state-box { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); color: var(--muted); font-size: 12px; line-height: 1.5; }
 .state-box .icon { margin-top: 1px; }
 .state-box strong { color: var(--text-soft); font-weight: 600; }
