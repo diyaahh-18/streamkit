@@ -503,6 +503,7 @@
                 <label class="setup-field">Secure password<input id="setup-obs-password" type="password" autocomplete="off" spellcheck="false" placeholder="Leave blank to keep saved password"></label>
               </div>
               <label class="setup-check"><input id="setup-obs-tls" type="checkbox"> Use TLS (wss://). OBS uses a self-signed certificate by default, so enable this only with a trusted certificate.</label>
+              <label class="setup-check"><input id="setup-obs-control" type="checkbox"> Allow manual OBS scene switching from this dashboard (opt-in). Scene discovery stays read-only until you enable this.</label>
               <div class="setup-actions"><button class="btn btn-primary" id="setup-obs-test" type="button">Test OBS connection &amp; discover scenes</button></div>
               <div class="setup-result" id="setup-obs-result" hidden></div>
             </div>
@@ -608,6 +609,16 @@
         <div class="shortcut-row"><dt><kbd>?</kbd></dt><dd>Toggle this help dialog</dd></div>
         <div class="shortcut-row"><dt><kbd>Esc</kbd></dt><dd>Close dialog, sheet or navigation</dd></div>
       </dl>
+    </div>
+  </div>
+</div>
+
+<div class="dialog-backdrop" id="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-desc" hidden>
+  <div class="dialog-card">
+    <header class="dialog-head"><h2 id="confirm-title">Confirm action</h2><button class="dialog-close" id="confirm-close" type="button" aria-label="Cancel"><svg class="icon"><use href="#i-x"/></svg></button></header>
+    <div class="dialog-body">
+      <p class="confirm-message" id="confirm-desc"></p>
+      <div class="row confirm-actions"><button class="btn btn-secondary" id="confirm-cancel" type="button">Cancel</button><button class="btn btn-danger" id="confirm-ok" type="button">Confirm</button></div>
     </div>
   </div>
 </div>

@@ -18,7 +18,7 @@ Automatic MediaMTX installation, fixing port conflicts, network detection and wo
 
 - **Available today on `main`:** dashboard setup wizard, OBS connection test and read-only scene discovery, generated MediaMTX config, offline `streamkit diagnose`.
 - **New in source since v1.0.0:** desktop skips ports owned by other apps (for example OSSForge on 8765) and opens the browser only after confirming its own dashboard; `streamkit manage install|configure|start|stop|status` downloads, verifies and runs MediaMTX; `streamkit connect` detects local addresses, CGNAT hints, tools and ports and proposes LAN/direct/VPN/relay modes.
-- **Still open:** live OBS scene switching and stream control ([#8](https://github.com/saftman/streamkit/issues/8)), firewall and dependency checks in first-run setup, starting managed MediaMTX directly from the desktop app, and verification on a clean Windows VM.
+- **Still open:** automatic OBS scene switching and stream control, firewall and dependency checks in first-run setup, starting managed MediaMTX directly from the desktop app, and verification on a clean Windows VM. Manual opt-in scene switching from setup is available.
 
 ### StreamKit 1.2 - Connect
 
@@ -32,7 +32,7 @@ Remote streaming, VPN integration, QR-code pairing, firewall setup and connectio
 SRTLA bonding, automatic reconnection, backup streams and reliable BRB scenes.
 
 - **Available today on `main`:** reliability state machine with watchdog timeout and failover, ingest source failover (not network bonding), BRB scene collection generator, connection overlays, local stream health and bitrate monitoring.
-- **Still open:** SRTLA bonding needs a separate SRTLA receiver/gateway (documented, not bundled); end-to-end wiring of the reliability engine to OBS scene switching; verified recovery after PC restart and real mobile network switching tests; BRB scene collection import checks on each platform.
+- **Still open:** SRTLA bonding needs a separate SRTLA receiver/gateway (documented, not bundled); automatic delivery of reliability-engine scene transitions to OBS; verified recovery after PC restart and real mobile network switching tests; BRB scene collection import checks on each platform.
 
 ### StreamKit 2.0 - Complete IRL Toolkit
 
@@ -74,7 +74,7 @@ StreamKit includes these features. Device and platform checks are tracked separa
 
 These parts work but have important limits. Do not treat them as finished production controls.
 
-- **Dashboard** shows measured, estimated or unavailable values according to the connected sources. Live OBS scene switching and encoder control are still unavailable. Keep the server on loopback by default.
+- **Dashboard** shows measured, estimated or unavailable values according to the connected sources. Manual opt-in OBS scene switching is available in setup; automatic scene output and encoder control are still unavailable. Keep the server on loopback by default.
 
 - **OBS text source:** the BRB scene uses the Windows source id `text_gdiplus_v2`; check the import in your OBS version and on other operating systems.
 - **Watchdog:** reads heartbeat lines from stdin. Feeding it real heartbeats (for example from an ingest probe or OBS events) is left to the caller.
@@ -94,6 +94,7 @@ The toolkit is growing into modular areas. Issues labelled `help wanted` and `go
 | Tool Library and onboarding | Partial | Catalog search and first-run review | [#47](https://github.com/saftman/streamkit/issues/47), [#127](https://github.com/saftman/streamkit/issues/127) |
 | Creator Tools | Partial | Read-only local session history is available on `main`. Session recording, JSON export and clearing are still open | [#51](https://github.com/saftman/streamkit/issues/51) |
 | Automation and IRL Streaming | Planned | Event-based actions, scheduled triggers, webhooks, low-bitrate scene switching and stream recovery | See [issues](https://github.com/saftman/streamkit/issues) |
+| Recordings organizer | Available | Offline `streamkit recordings organize` dry-run/apply sorting with templates, conflict safety and JSON summary | See [recordings reference](docs/recordings.md) |
 | Audio Tools | Planned | OBS audio mixer and monitoring helpers after the OBS client exists | Depends on [#8](https://github.com/saftman/streamkit/issues/8) |
 | Plugins and extensions | Planned | Local plugin manifest, discovery loader, example plugin and documented API | [#52](https://github.com/saftman/streamkit/issues/52) |
 | Settings and Diagnostics | Partial | Extend the existing setup diagnostics with pre-setup installation checks and improve troubleshooting | [#53](https://github.com/saftman/streamkit/issues/53), [#54](https://github.com/saftman/streamkit/issues/54) |

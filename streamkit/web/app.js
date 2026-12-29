@@ -524,7 +524,13 @@
   async function sendStateCommand(type, payload, options = {}) {
     if (!app.state) { toast("State is not ready yet.", "warning"); return { ok: false }; }
     if (app.commandBusy) { toast("Previous command is still awaiting server confirmation.", "warning"); return { ok: false, busy: true }; }
-    if (options.confirmText && !window.confirm(options.confirmText)) return { ok: false, cancelled: true };
+    if (options.confirmText && !(await confirmDialog({
+      title: options.confirmTitle || "Confirm action",
+      message: options.confirmText,
+      confirmLabel: options.confirmLabel || "Continue",
+      danger: options.confirmDanger !== false,
+      opener: document.activeElement,
+    }))) return { ok: false, cancelled: true };
     app.commandBusy = true;
     const kinds = options.pendingKinds || [];
     kinds.forEach((kind) => app.pendingKinds.add(kind));
@@ -2300,6 +2306,7 @@ function renderSettingsContent() {
     $("#setup-obs-host").value = c.obs_host;
     $("#setup-obs-port").value = c.obs_port;
     $("#setup-obs-tls").checked = Boolean(c.obs_tls);
+    $("#setup-obs-control").checked = Boolean(c.obs_control_enabled);
     $("#setup-obs-password").value = "";
     $("#setup-live-scene").value = c.live_scene;
     $("#setup-brb-scene").value = c.brb_scene;
@@ -2327,6 +2334,7 @@ function renderSettingsContent() {
       obsHost: $("#setup-obs-host").value.trim(),
       obsPort: $("#setup-obs-port").value.trim(),
       obsTls: $("#setup-obs-tls").checked,
+      obsControlEnabled: $("#setup-obs-control").checked,
       obsPassword: $("#setup-obs-password").value,
       liveScene: $("#setup-live-scene").value.trim(),
       brbScene: $("#setup-brb-scene").value.trim(),
@@ -2370,6 +2378,7 @@ function renderSettingsContent() {
       obs_host: draft.obsHost,
       obs_port: setupNumber("#setup-obs-port", "OBS port", { integer: true, min: 1 }),
       obs_tls: draft.obsTls,
+      obs_control_enabled: draft.obsControlEnabled,
       live_scene: draft.liveScene,
       brb_scene: draft.brbScene,
       connection_lost_scene: draft.connectionLostScene,
@@ -2394,7 +2403,7 @@ function renderSettingsContent() {
     if (stepKey === "source") return { source: draft.source, preferred_protocol: draft.protocol, completed_steps: completed };
     if (stepKey === "ingest") return { ...setupIngestPayload(draft, c), completed_steps: completed };
     if (stepKey === "obs") {
-      const payload = { obs_host: draft.obsHost, obs_port: setupNumber("#setup-obs-port", "OBS port", { integer: true, min: 1 }), obs_tls: draft.obsTls, completed_steps: completed };
+      const payload = { obs_host: draft.obsHost, obs_port: setupNumber("#setup-obs-port", "OBS port", { integer: true, min: 1 }), obs_tls: draft.obsTls, obs_control_enabled: draft.obsControlEnabled, completed_steps: completed };
       if (draft.obsPassword) payload.obs_password = draft.obsPassword;
       return payload;
     }
@@ -2564,15 +2573,36 @@ function renderSettingsContent() {
     const el = $("#setup-obs-result");
     el.hidden = false;
     if (result && result.ok) {
-      setupState.scenes = Array.isArray(result.scenes) ? result.scenes.slice() : [];
+      setupState.scenes = Array.isArray(result.scenes) ? result.scenes.slice() : setupState.scenes;
       renderSetupDatalist();
       const chips = setupState.scenes.length ? `<div class="setup-scenes">${setupState.scenes.map((scene) => `<span class="setup-scene-chip">${esc(scene)}</span>`).join("")}</div>` : '<p class="setup-hint">OBS reported no scenes.</p>';
-      el.innerHTML = `<h4>OBS connection OK</h4><div class="setup-check-detail">obs-websocket ${esc(result.obs_websocket_version || "version unknown")}${result.current_scene ? " · current program scene: " + esc(result.current_scene) : ""}</div><div class="setup-subhead"><strong>Scenes discovered</strong> <span class="setup-hint">Scene names are available as suggestions in step 5.</span></div>${chips}`;
+      const controlsEnabled = Boolean(setupState.payload && setupState.payload.config && setupState.payload.config.obs_control_enabled);
+      const sceneControls = setupState.scenes.length
+        ? `<div class="setup-subhead"><strong>Manual scene switching</strong></div>${controlsEnabled
+          ? `<div class="setup-scenes">${setupState.scenes.map((scene) => `<button class="btn btn-sm btn-secondary" type="button" data-obs-switch-scene="${esc(scene)}"${scene === result.current_scene ? " disabled" : ""}>${esc(scene)}</button>`).join("")}</div><p class="setup-hint">Opt-in is enabled. Each click sends SetCurrentProgramScene through the local server.</p>`
+          : '<p class="setup-hint">Scene switching is read-only. Enable the manual OBS scene switching opt-in above and save to switch scenes.</p>'}`
+        : "";
+      el.innerHTML = `<h4>OBS connection OK</h4><div class="setup-check-detail">obs-websocket ${esc(result.obs_websocket_version || "version unknown")}${result.current_scene ? " · current program scene: " + esc(result.current_scene) : ""}</div><div class="setup-subhead"><strong>Scenes discovered</strong> <span class="setup-hint">Scene names are available as suggestions in step 5.</span></div>${chips}${sceneControls}`;
       return;
     }
     const code = result && result.error_code ? result.error_code : "";
     const hints = obsTroubleshootingHints(code);
     el.innerHTML = `<h4>OBS connection failed</h4><div class="setup-check-detail">${esc((result && result.error) || "Could not connect to OBS.")}</div><ul class="setup-troubleshoot">${hints.map((hint) => `<li>${esc(hint)}</li>`).join("")}</ul>`;
+  }
+
+  async function switchSetupObsScene(scene) {
+    setupShowError("");
+    try {
+      const result = await setupRequest("/api/setup/obs/scene", { method: "POST", body: { scene } });
+      if (!result || !result.ok) {
+        renderObsResult({ ok: false, error: (result && result.error) || "OBS rejected the scene switch.", error_code: (result && result.error_code) || "" });
+        return;
+      }
+      renderObsResult({ ok: true, scenes: setupState.scenes, current_scene: result.current_scene || scene, obs_websocket_version: result.obs_websocket_version || "" });
+      setupShowStatus(`OBS switched to ${result.current_scene || scene}.`);
+    } catch (err) {
+      setupShowError(err.message);
+    }
   }
 
   async function testObsConnection() {
@@ -2690,6 +2720,77 @@ function renderSettingsContent() {
     return Boolean(dialog && !dialog.hidden);
   }
 
+  /* ---------- Accessible confirmation dialog ---------- */
+  let confirmResolver = null;
+  let confirmOpener = null;
+
+  function isConfirmOpen() {
+    const dialog = $("#confirm-dialog");
+    return Boolean(dialog && !dialog.hidden);
+  }
+
+  function confirmFocusable(dialog) {
+    return Array.from(dialog.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'))
+      .filter((el) => !el.disabled && !el.hidden && el.offsetParent !== null);
+  }
+
+  function closeConfirmDialog(result) {
+    const dialog = $("#confirm-dialog");
+    if (!dialog || dialog.hidden) return;
+    dialog.hidden = true;
+    const opener = confirmOpener;
+    const resolve = confirmResolver;
+    confirmOpener = null;
+    confirmResolver = null;
+    if (opener && opener.isConnected && typeof opener.focus === "function") opener.focus();
+    if (resolve) resolve(Boolean(result));
+  }
+
+  function confirmDialog(options = {}) {
+    const dialog = $("#confirm-dialog");
+    if (!dialog) return Promise.resolve(false);
+    if (confirmResolver) closeConfirmDialog(false);
+    confirmOpener = options.opener || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    const title = $("#confirm-title");
+    const desc = $("#confirm-desc");
+    const okBtn = $("#confirm-ok");
+    const cancelBtn = $("#confirm-cancel");
+    if (title) title.textContent = options.title || "Confirm action";
+    if (desc) desc.textContent = options.message || "Continue with this action?";
+    if (okBtn) {
+      okBtn.textContent = options.confirmLabel || "Confirm";
+      okBtn.className = `btn ${options.danger === false ? "btn-primary" : "btn-danger"}`;
+    }
+    if (cancelBtn) cancelBtn.textContent = options.cancelLabel || "Cancel";
+    dialog.hidden = false;
+    const initial = options.danger === false && okBtn ? okBtn : (cancelBtn || okBtn);
+    if (initial) initial.focus();
+    return new Promise((resolve) => { confirmResolver = resolve; });
+  }
+
+  function handleConfirmKeydown(event) {
+    const dialog = $("#confirm-dialog");
+    if (!dialog || dialog.hidden) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeConfirmDialog(false);
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const focusable = confirmFocusable(dialog);
+    if (!focusable.length) { event.preventDefault(); return; }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
   function openShortcutsDialog() {
     const dialog = $("#shortcuts-dialog");
     const button = $("#shortcuts-btn");
@@ -2720,7 +2821,7 @@ function renderSettingsContent() {
   }
 
   function handleShortcutKeydown(event) {
-    if ($("#auth-overlay").open || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (isConfirmOpen() || $("#auth-overlay").open || event.ctrlKey || event.altKey || event.metaKey) return;
     if (isEditableTarget(event.target)) return;
     const key = event.key;
     if (key === "Escape") {
@@ -2774,7 +2875,13 @@ function renderSettingsContent() {
   }
 
   async function deleteServer(id, name, button) {
-    if (!window.confirm(`Remove registered component "${name}"? This does not stop the component itself.`)) return;
+    if (!(await confirmDialog({
+      title: "Remove component",
+      message: `Remove registered component "${name}"? This does not stop the component itself.`,
+      confirmLabel: "Remove component",
+      cancelLabel: "Cancel",
+      opener: button,
+    }))) return;
     if (button) { button.disabled = true; button.classList.add("is-pending"); }
     try {
       await apiAction(`/api/servers/${encodeURIComponent(id)}`, { method: "DELETE", action: "servers:write" });
@@ -2788,7 +2895,13 @@ function renderSettingsContent() {
   }
 
   async function shutdownServer(button) {
-    if (!window.confirm("Stop the local StreamKit dashboard server? All connected clients will lose sync until it is started again.")) return;
+    if (!(await confirmDialog({
+      title: "Shutdown local server",
+      message: "Stop the local StreamKit dashboard server? All connected clients will lose sync until it is started again.",
+      confirmLabel: "Shutdown server",
+      cancelLabel: "Cancel",
+      opener: button,
+    }))) return;
     if (button) { button.disabled = true; button.classList.add("is-pending"); }
     try {
       await apiAction("/api/shutdown", { method: "POST", action: "shutdown" });
@@ -2852,6 +2965,9 @@ function renderSettingsContent() {
 
     const obsBtn = target.closest("[data-obs-test]");
     if (obsBtn) { runObsTest(obsBtn); return; }
+
+    const obsSceneBtn = target.closest("[data-obs-switch-scene]");
+    if (obsSceneBtn) { await switchSetupObsScene(obsSceneBtn.dataset.obsSwitchScene); return; }
 
     const filterBtn = target.closest("[data-alert-filter]");
     if (filterBtn) { app.alertFilter = filterBtn.dataset.alertFilter === "unread" ? "unread" : "all"; renderActivePage(); syncCommandButtons(); return; }
@@ -2981,6 +3097,11 @@ function renderSettingsContent() {
     $("#shortcuts-btn").addEventListener("click", toggleShortcutsDialog);
     $("#shortcuts-close").addEventListener("click", closeShortcutsDialog);
     $("#shortcuts-dialog").addEventListener("click", (event) => { if (event.target === event.currentTarget) closeShortcutsDialog(); });
+    $("#confirm-dialog").addEventListener("keydown", handleConfirmKeydown);
+    $("#confirm-dialog").addEventListener("click", (event) => { if (event.target === event.currentTarget) closeConfirmDialog(false); });
+    $("#confirm-close").addEventListener("click", () => closeConfirmDialog(false));
+    $("#confirm-cancel").addEventListener("click", () => closeConfirmDialog(false));
+    $("#confirm-ok").addEventListener("click", () => closeConfirmDialog(true));
 
     $("#auth-form").addEventListener("submit", submitAuth);
     $("#auth-close-btn").addEventListener("click", closeAuth);
